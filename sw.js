@@ -1,12 +1,12 @@
-const CACHE_NAME = 'iron-log-v3:' + self.registration.scope;
+const CACHE_NAME = 'iron-log-v4:' + self.registration.scope;
 const SCOPE_URL = new URL(self.registration.scope);
 const APP_SHELL = [
   '',
   'index.html',
   'styles.css',
   'app.js',
+  'catalog.js',
   'manifest.json',
-  'fonts/bebas-neue.woff2',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',

@@ -2,6 +2,15 @@
   'use strict';
 
   var LS = 'ironlog:';
+  var DUMBBELLS = [0, 1, 2, 2.5, 3, 4, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25];
+  var PLATES = [2.5, 5, 7.5, 10, 15, 20, 25];
+  var LOAD_LABELS = { kg: 'Weight (kg)', dumbbell: 'DB (kg each)', plates: 'kg / side', stack: 'Stack #' };
+  var MUSCLE_GROUPS = {
+    Chest: ['chest', 'pecs'], Back: ['back', 'lats', 'traps'], Shoulders: ['shoulders', 'delts', 'deltoids'],
+    Biceps: ['biceps'], Triceps: ['triceps'], Legs: ['legs', 'quads', 'hamstrings', 'glutes', 'calves', 'adductors', 'abductors'],
+    Quads: ['quads'], Hamstrings: ['hamstrings'], Glutes: ['glutes', 'abductors'], Calves: ['calves'],
+    Core: ['core', 'abs', 'obliques', 'abdominals'], Forearms: ['forearms']
+  };
   var $ = function (sel) { return document.querySelector(sel); };
 
   var PLATE_STACK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h1.2M20.8 12H22" stroke="currentColor" stroke-width="1.6"/><rect x="6" y="9.5" width="3" height="5" rx="0.6" fill="currentColor"/><rect x="15" y="9.5" width="3" height="5" rx="0.6" fill="currentColor"/><path d="M9 12h6" stroke="currentColor" stroke-width="1.6"/></svg>';
@@ -28,6 +37,9 @@
   var pickerOnPick = null;
   var pickerOnBack = null;
   var pickerQuery = '';
+  var pickerMuscle = '';
+  var libraryQuery = '';
+  var libraryMuscle = '';
 
   // ---------- utils ----------
 
@@ -67,12 +79,32 @@
   function getTemplate(id) { return state.templates.find(function (t) { return t.id === id; }); }
   function getActiveSession() { return state.sessions.find(function (s) { return s.id === state.activeSessionId && !s.finishedAt; }) || null; }
 
-  function getSetHistory(exerciseId) {
+  function loadMode(entry) {
+    return Object.hasOwn(LOAD_LABELS, entry.loadMode) ? entry.loadMode : 'kg';
+  }
+
+  function defaultLoadMode(exercise) {
+    if (!exercise) return 'kg';
+    if (Object.hasOwn(LOAD_LABELS, exercise.loadMode)) return exercise.loadMode;
+    if (exercise.equipment === 'dumbbell') return 'dumbbell';
+    // Keep existing kilogram logs as the default until the user chooses another mode.
+    if (getSetHistory(exercise.id, 'kg').last.length) return 'kg';
+    if (exercise.equipment === 'plates') return 'plates';
+    return /lat pulldown/i.test(exercise.name) ? 'stack' : 'kg';
+  }
+
+  function historyUnit(mode) { return mode === 'dumbbell' ? 'kg' : mode; }
+  function formatLoad(weight, mode) {
+    if (mode === 'stack') return '#' + weight;
+    return weight + (mode === 'plates' ? ' kg/side' : ' kg');
+  }
+
+  function getSetHistory(exerciseId, mode) {
     var sessions = state.sessions.filter(function (s) { return s.finishedAt; }).sort(function (a, b) { return b.startedAt - a.startedAt; });
     var last = null;
     var best = [];
     sessions.forEach(function (session) {
-      var entry = session.entries.find(function (e) { return e.exerciseId === exerciseId && e.sets.some(function (set) { return set.done && set.reps > 0; }); });
+      var entry = session.entries.find(function (e) { return e.exerciseId === exerciseId && historyUnit(loadMode(e)) === historyUnit(mode) && e.sets.some(function (set) { return set.done && set.reps > 0; }); });
       if (!entry) return;
       if (!last) last = entry.sets.map(function (set) { return set.done && set.reps > 0 ? set : null; });
       entry.sets.forEach(function (set, index) {
@@ -123,6 +155,36 @@
       state.exercises = savedExercises || [];
       state.templates = savedTemplates || [];
     }
+    if (!state.settings.catalogVersion) installCatalog();
+  }
+
+  function installCatalog() {
+    var byName = new Map(state.exercises.map(function (exercise) { return [exercise.name.trim().toLowerCase(), exercise]; }));
+    EXERCISE_CATALOG.forEach(function (row, index) {
+      var key = row[0].toLowerCase();
+      var exercise = byName.get(key) || getExercise('catalog-ex-' + (index + 1));
+      if (!exercise) {
+        exercise = { id: 'catalog-ex-' + (index + 1), name: row[0], muscles: [row[1]] };
+        state.exercises.push(exercise);
+      }
+      byName.set(key, exercise);
+      exercise.group = row[1];
+      exercise.equipment = row[2];
+      exercise.searchTerms = row[3] || '';
+    });
+    ROUTINE_CATALOG.forEach(function (routine, index) {
+      var id = 'catalog-workout-' + (index + 1);
+      if (state.templates.some(function (t) { return t.id === id || t.name.trim().toLowerCase() === routine[0].toLowerCase(); })) return;
+      var entries = routine[1].map(function (row) {
+        var ex = byName.get(row[0].toLowerCase());
+        return { exerciseId: ex.id, name: ex.name, muscles: ex.muscles.slice(), targetSets: row[1], repMin: row[2], repMax: row[3], restSec: row[4] };
+      });
+      state.templates.push({ id: id, name: routine[0], exercises: entries });
+    });
+    persistExercises();
+    persistTemplates();
+    state.settings.catalogVersion = 1;
+    persistSettings();
   }
 
   function buildSeedData() {
@@ -206,7 +268,12 @@
   function showView(name) {
     state.ui.currentView = name;
     document.querySelectorAll('.view').forEach(function (v) { v.classList.toggle('active', v.dataset.view === name); });
-    document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.target === name); });
+    document.querySelectorAll('.tab-btn').forEach(function (button) {
+      var active = button.dataset.target === name;
+      button.classList.toggle('active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
     stopElapsedTicker();
     if (name === 'log') renderLog();
     else if (name === 'history') renderHistory();
@@ -231,20 +298,25 @@
     var names = t.exercises.map(function (e) { return e.name; }).join(' · ');
     var est = estimateTemplateMinutes(t);
     return '<button class="template-card" data-action="' + action + '" data-id="' + escapeHtml(t.id) + '">' +
-      '<div class="template-card-name">' + escapeHtml(t.name) + '</div>' +
-      '<div class="template-card-meta">' + t.exercises.length + ' exercises · ~' + est + ' min</div>' +
-      '<div class="template-card-exlist">' + escapeHtml(names) + '</div></button>';
+      '<span class="template-icon">' + PLATE_STACK_SVG + '</span>' +
+      '<span class="template-content"><span class="template-card-name">' + escapeHtml(t.name) + '</span>' +
+      '<span class="template-card-meta">' + t.exercises.length + ' exercises · ~' + est + ' min</span>' +
+      '<span class="template-card-exlist">' + escapeHtml(names) + '</span></span>' +
+      '<span class="template-arrow" aria-hidden="true">' + (action === 'start-template' ? '▶' : '›') + '</span></button>';
   }
 
   function renderStartScreen() {
-    var list = state.templates;
-    var cards = list.length
-      ? list.map(function (t) { return renderTemplateCard(t, 'start-template'); }).join('')
-      : emptyStateHtml('No workouts saved', 'Create a workout to reuse your exercise list and set targets.');
-    return '<div class="workout-start"><h1>Train today</h1><div class="workout-start-actions">' +
-      '<button class="btn btn-primary" data-action="start-empty">Quick Start</button>' +
-      '<button class="btn btn-secondary" data-action="add-template">+ New Workout</button></div></div>' +
-      '<h2 class="section-title">Saved workouts</h2>' + cards;
+    var saved = state.templates.filter(function (t) { return !t.id.startsWith('catalog-workout-'); });
+    var builtIn = state.templates.filter(function (t) { return t.id.startsWith('catalog-workout-'); });
+    function renderCards(templates) {
+      return '<div class="routine-list">' + templates.map(function (t) { return renderTemplateCard(t, 'start-template'); }).join('') + '</div>';
+    }
+    return '<div class="workout-start"><h1>Train today</h1><p>Start a session or follow a saved routine.</p>' +
+      '<div class="workout-start-actions"><button class="btn btn-primary" data-action="start-empty">Start Workout</button>' +
+      '<button class="btn btn-secondary" data-action="add-template">+ New Routine</button></div></div>' +
+      (saved.length ? '<div class="routine-heading"><h2 class="section-title">Your routines</h2>' +
+        (builtIn.length ? '<button data-action="browse-routines">Browse routines ↓</button>' : '') + '</div>' + renderCards(saved) : '') +
+      (builtIn.length ? '<h2 class="section-title" id="ready-routines">Ready-to-train routines</h2>' + renderCards(builtIn) : '');
   }
 
   function targetLine(entry) {
@@ -253,17 +325,22 @@
     if (entry.restSec) parts.push('Rest ' + formatMMSS(entry.restSec));
     return parts.join(' · ');
   }
-  function renderSetRow(exIdx, set, si, history) {
+  function renderSetRow(exIdx, set, si, history, mode) {
     var last = history.last[si];
     var best = history.best[si];
-    var reference = '<span>Last <strong>' + (last ? last.weight + ' kg × ' + last.reps : '—') + '</strong></span>';
-    if (best) reference += '<span>Best <strong>' + best.weight + ' kg × ' + best.reps + '</strong></span>';
+    var reference = '<span class="reference-last">Last <strong>' + (last ? formatLoad(last.weight, mode) + ' × ' + last.reps : '—') + '</strong></span>';
+    if (best) reference += '<span class="reference-best">Best <strong>' + formatLoad(best.weight, mode) + ' × ' + best.reps + '</strong></span>';
+    var decimal = mode === 'stack' ? 'numeric' : 'decimal';
+    var weightInput = mode === 'dumbbell' ? renderDumbbellInput(exIdx, si, set.weight) :
+      '<input type="number" inputmode="' + decimal + '" aria-label="' + LOAD_LABELS[mode] + ', set ' + (si + 1) +
+      '" data-role="num-input" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si +
+      '" value="' + (set.weight || '') + '" placeholder="0">';
     return '<div class="set-row' + (set.done ? ' done' : '') + '" id="set-row-' + exIdx + '-' + si + '">' +
       '<button class="set-idx" aria-label="Remove set ' + (si + 1) + '" data-action="remove-set" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">' + (si + 1) + '</button>' +
       '<div class="stepper">' +
-        '<button aria-label="Decrease weight in kg" data-action="dec" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">−</button>' +
-        '<input type="number" inputmode="decimal" aria-label="Weight in kg, set ' + (si + 1) + '" data-role="num-input" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '" value="' + (set.weight || '') + '" placeholder="0">' +
-        '<button aria-label="Increase weight in kg" data-action="inc" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">+</button>' +
+        '<button aria-label="Decrease load" data-action="dec" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">−</button>' +
+        weightInput +
+        '<button aria-label="Increase load" data-action="inc" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">+</button>' +
       '</div>' +
       '<div class="stepper">' +
         '<button aria-label="Decrease reps" data-action="dec" data-field="reps" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">−</button>' +
@@ -271,13 +348,30 @@
         '<button aria-label="Increase reps" data-action="inc" data-field="reps" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">+</button>' +
       '</div>' +
       '<button class="set-check" aria-label="Complete set ' + (si + 1) + '" aria-pressed="' + set.done + '" data-action="toggle-done" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">' + CHECK_SVG + '</button>' +
-      '<div class="set-reference">' + reference + '</div>' +
+      '<div class="set-reference">' + reference +
+        (mode === 'plates' ? '<button class="plate-picker" data-action="pick-plate" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">Plates</button>' : '') + '</div>' +
     '</div>';
   }
 
+  function renderDumbbellInput(exIdx, si, weight) {
+    var options = DUMBBELLS.includes(weight) ? DUMBBELLS : [weight].concat(DUMBBELLS);
+    return '<select aria-label="Dumbbell kg each, set ' + (si + 1) + '" data-db-weight data-ex-idx="' + exIdx +
+      '" data-set-idx="' + si + '">' + options.map(function (value) {
+        return '<option value="' + value + '"' + (value === weight ? ' selected' : '') + '>' + value + '</option>';
+      }).join('') + '</select>';
+  }
+
+  function renderModeOptions(mode) {
+    var labels = { kg: 'Kilograms', dumbbell: 'Dumbbells', plates: 'Plates per side', stack: 'Stack numbers' };
+    return Object.keys(labels).map(function (key) {
+      return '<option value="' + key + '"' + (key === mode ? ' selected' : '') + '>' + labels[key] + '</option>';
+    }).join('');
+  }
+
   function renderExerciseCard(entry, exIdx) {
-    var history = getSetHistory(entry.exerciseId);
-    var rows = entry.sets.map(function (s, si) { return renderSetRow(exIdx, s, si, history); }).join('');
+    var mode = loadMode(entry);
+    var history = getSetHistory(entry.exerciseId, mode);
+    var rows = entry.sets.map(function (s, si) { return renderSetRow(exIdx, s, si, history, mode); }).join('');
     var tLine = targetLine(entry);
     var chips = (entry.muscles && entry.muscles.length) ? ('<div class="chip-row">' + entry.muscles.map(function (m) { return '<span class="chip">' + escapeHtml(m) + '</span>'; }).join('') + '</div>') : '';
     return '<div class="exercise-card" data-exercise-card data-ex-idx="' + exIdx + '">' +
@@ -289,7 +383,10 @@
         '</div>' +
         '<button class="icon-btn" data-action="remove-exercise" data-ex-idx="' + exIdx + '" aria-label="Remove exercise" style="font-size:20px">×</button>' +
       '</div>' +
-      '<div class="set-table"><div class="set-table-head" aria-hidden="true"><span>Set</span><span>Weight (kg)</span><span>Reps</span><span>Done</span></div>' + rows + '</div>' +
+      '<div class="load-controls"><label>Load <select aria-label="Load mode for ' + escapeHtml(entry.name) +
+        '" data-load-mode="' + exIdx + '">' + renderModeOptions(mode) + '</select></label>' +
+        (mode === 'plates' ? '<small>Added plates per side, excluding bar or sled</small>' : '') + '</div>' +
+      '<div class="set-table"><div class="set-table-head" aria-hidden="true"><span>Set</span><span>' + LOAD_LABELS[mode] + '</span><span>Reps</span><span>Done</span></div>' + rows + '</div>' +
       '<div class="exercise-card-actions"><button data-action="add-set" data-ex-idx="' + exIdx + '">+ Add Set</button></div>' +
     '</div>';
   }
@@ -297,28 +394,55 @@
   function renderActiveSessionView(session) {
     return '<div class="session-header">' +
         '<div>' +
-          '<div class="session-header-name">' + escapeHtml(session.templateName || 'Custom Session') + '</div>' +
-          '<div class="session-header-timer" id="session-timer">0:00</div>' +
+          '<h1 class="session-header-name">' + escapeHtml(session.templateName || 'Workout') + '</h1>' +
+          '<div class="session-meta"><span class="session-header-timer" id="session-timer">0:00</span>' +
+          '<span id="session-progress">' + sessionProgress(session) + '</span></div>' +
         '</div>' +
         '<div style="display:flex;gap:8px">' +
           '<button class="btn btn-secondary btn-sm" data-action="cancel-session">Discard</button>' +
           '<button class="btn btn-primary btn-sm" data-action="finish-session">Finish</button>' +
         '</div>' +
       '</div>' +
-      '<div id="session-exercises">' + session.entries.map(renderExerciseCard).join('') + '</div>' +
+      '<div id="session-exercises">' + renderSessionExercises(session) + '</div>' +
       '<button class="add-exercise-btn" data-action="add-exercise">+ Add Exercise</button>' +
       '<div id="rest-banner-slot"></div>';
+  }
+
+  function sessionProgress(session) {
+    var total = 0;
+    var completed = 0;
+    session.entries.forEach(function (entry) {
+      total += entry.sets.length;
+      completed += entry.sets.filter(function (set) { return set.done; }).length;
+    });
+    return total ? completed + ' / ' + total + ' sets' : '';
+  }
+
+  function renderSessionExercises(session) {
+    return session.entries.length ? session.entries.map(renderExerciseCard).join('') :
+      emptyStateHtml('Add your first exercise', 'Choose from the library or create an exercise.');
+  }
+
+  function updateSessionProgress(session) {
+    var progress = $('#session-progress');
+    if (progress) progress.textContent = sessionProgress(session);
   }
 
   function refreshSessionExercises() {
     var session = getActiveSession();
     var el = document.getElementById('session-exercises');
-    if (el && session) el.innerHTML = session.entries.map(renderExerciseCard).join('');
+    if (el && session) {
+      el.innerHTML = renderSessionExercises(session);
+      updateSessionProgress(session);
+    }
   }
   function refreshExerciseCard(exIdx) {
     var session = getActiveSession();
     var el = document.querySelector('[data-exercise-card][data-ex-idx="' + exIdx + '"]');
-    if (el && session && session.entries[exIdx]) el.outerHTML = renderExerciseCard(session.entries[exIdx], exIdx);
+    if (el && session && session.entries[exIdx]) {
+      el.outerHTML = renderExerciseCard(session.entries[exIdx], exIdx);
+      updateSessionProgress(session);
+    }
   }
 
   function startElapsedTicker(session) {
@@ -406,12 +530,13 @@
     var t = getTemplate(tplId);
     if (!t) return;
     var entries = t.exercises.map(function (te) {
-      var prevSets = getSetHistory(te.exerciseId).last;
+      var mode = defaultLoadMode(getExercise(te.exerciseId));
+      var prevSets = getSetHistory(te.exerciseId, mode).last;
       var sets = [];
       for (var i = 0; i < te.targetSets; i++) {
         sets.push(makeSet(prevSets[i]));
       }
-      return { exerciseId: te.exerciseId, name: te.name, muscles: te.muscles || [], repMin: te.repMin, repMax: te.repMax, restSec: te.restSec, sets: sets };
+      return { exerciseId: te.exerciseId, name: te.name, muscles: te.muscles || [], repMin: te.repMin, repMax: te.repMax, restSec: te.restSec, loadMode: mode, sets: sets };
     });
     var session = { id: uid('ses'), templateId: t.id, templateName: t.name, startedAt: Date.now(), finishedAt: null, entries: entries };
     state.sessions.push(session);
@@ -433,14 +558,15 @@
   function addExerciseToSession(ex) {
     var session = getActiveSession();
     if (!session) return;
-    var prevSets = getSetHistory(ex.id).last;
+    var mode = defaultLoadMode(ex);
+    var prevSets = getSetHistory(ex.id, mode).last;
     var sets = [];
     for (var i = 0; i < 3; i++) {
       sets.push(makeSet(prevSets[i]));
     }
     session.entries.push({
       exerciseId: ex.id, name: ex.name, muscles: (ex.muscles || []).slice(),
-      repMin: null, repMax: null, restSec: null,
+      repMin: null, repMax: null, restSec: null, loadMode: mode,
       sets: sets
     });
     persistSessions();
@@ -449,20 +575,61 @@
   function addSet(exIdx) {
     var session = getActiveSession();
     var entry = session.entries[exIdx];
-    var previous = getSetHistory(entry.exerciseId).last[entry.sets.length];
+    var previous = getSetHistory(entry.exerciseId, loadMode(entry)).last[entry.sets.length];
     entry.sets.push(makeSet(previous));
     persistSessions();
     refreshExerciseCard(exIdx);
   }
-  function stepValue(exIdx, setIdx, field, delta) {
-    var session = getActiveSession();
-    var set = session.entries[exIdx].sets[setIdx];
-    var step = field === 'weight' ? state.settings.weightStep : 1;
-    var val = clamp0((set[field] || 0) + delta * step);
-    set[field] = val;
+  function changeLoadMode(exIdx, mode) {
+    var entry = getActiveSession().entries[exIdx];
+    if (entry.sets.some(function (set) { return set.done; })) {
+      toast('Choose the load mode before completing sets');
+      refreshExerciseCard(exIdx);
+      return;
+    }
+    if (historyUnit(loadMode(entry)) !== historyUnit(mode)) {
+      var previous = getSetHistory(entry.exerciseId, mode).last;
+      entry.sets.forEach(function (set, index) { set.weight = previous[index] ? previous[index].weight : 0; });
+    }
+    entry.loadMode = mode;
+    var exercise = getExercise(entry.exerciseId);
+    if (exercise) {
+      exercise.loadMode = mode;
+      persistExercises();
+    }
     persistSessions();
-    var input = document.querySelector('input[data-field="' + field + '"][data-ex-idx="' + exIdx + '"][data-set-idx="' + setIdx + '"]');
-    if (input) input.value = val || '';
+    refreshExerciseCard(exIdx);
+  }
+
+  function openPlatePicker(exIdx, setIdx) {
+    var set = getActiveSession().entries[exIdx].sets[setIdx];
+    openSheet('<div class="sheet-handle"></div><div class="sheet-title">Plates per side</div>' +
+      '<p class="plate-total">Current load per side <strong>' + set.weight + ' kg</strong></p>' +
+      '<div class="plate-grid">' + PLATES.map(function (plate) {
+        var target = ' data-ex-idx="' + exIdx + '" data-set-idx="' + setIdx + '"';
+        return '<span>' + plate + ' kg</span>' +
+          '<button class="btn btn-secondary" aria-label="Remove ' + plate + ' kg per side" data-action="adjust-plate" data-delta="' + -plate + '"' + target + '>−</button>' +
+          '<button class="btn btn-secondary" aria-label="Add ' + plate + ' kg per side" data-action="adjust-plate" data-delta="' + plate + '"' + target + '>+</button>';
+      }).join('') + '</div><button class="btn btn-primary" data-action="close-sheet">Done</button>');
+  }
+
+  function stepValue(exIdx, setIdx, field, delta) {
+    var entry = getActiveSession().entries[exIdx];
+    var set = entry.sets[setIdx];
+    var mode = loadMode(entry);
+    var value = set[field] || 0;
+    if (field === 'weight' && mode === 'dumbbell') {
+      var options = delta > 0 ? DUMBBELLS : DUMBBELLS.slice().reverse();
+      value = options.find(function (weight) { return delta > 0 ? weight > value : weight < value; }) ?? value;
+    } else {
+      var step = field === 'reps' || mode === 'stack' ? 1 : state.settings.weightStep;
+      value = clamp0(value + delta * step);
+    }
+    set[field] = value;
+    persistSessions();
+    var selector = mode === 'dumbbell' && field === 'weight' ? 'select[data-db-weight]' : 'input[data-field="' + field + '"]';
+    var input = document.querySelector('#set-row-' + exIdx + '-' + setIdx + ' ' + selector);
+    if (input) input.value = input.matches('select') ? value : (value || '');
   }
   function toggleDone(exIdx, setIdx) {
     var session = getActiveSession();
@@ -476,6 +643,7 @@
       row.classList.toggle('done', set.done);
       row.querySelector('.set-check').setAttribute('aria-pressed', set.done);
     }
+    updateSessionProgress(session);
     if (set.done && entry.restSec !== 0) startRest(entry.restSec || 90);
   }
 
@@ -552,7 +720,9 @@
 
   function computeVolume(session) {
     return session.entries.reduce(function (sum, e) {
-      return sum + e.sets.filter(function (s) { return s.done; }).reduce(function (a, s) { return a + s.weight * s.reps; }, 0);
+      if (loadMode(e) === 'stack') return sum;
+      var multiplier = loadMode(e) === 'plates' ? 2 : 1;
+      return sum + multiplier * e.sets.filter(function (s) { return s.done; }).reduce(function (a, s) { return a + s.weight * s.reps; }, 0);
     }, 0);
   }
 
@@ -565,7 +735,7 @@
           '<div class="list-row-title">' + escapeHtml(s.templateName || 'Custom Session') + '</div>' +
           '<div class="list-row-sub">' + formatDate(s.startedAt) + ' · ' + s.entries.length + ' exercises</div>' +
         '</div>' +
-        '<div class="volume-badge">' + PLATE_STACK_SVG + formatVolume(computeVolume(s)) + ' ' + unitLabel() + '</div>' +
+        '<div class="volume-badge">' + PLATE_STACK_SVG + formatVolume(computeVolume(s)) + ' kg logged' + '</div>' +
       '</button>';
     }).join('');
     return '<div class="card" style="padding:2px 10px">' + rows + '</div>';
@@ -577,14 +747,14 @@
     var body = s.entries.map(function (e) {
       var setLines = e.sets.map(function (st, i) {
         return '<div class="detail-set-row' + (st.done ? '' : ' skipped') + '">' +
-          '<span>Set ' + (i + 1) + '</span><span>' + st.weight + ' ' + unitLabel() + ' × ' + st.reps + (st.done ? '' : ' (skipped)') + '</span></div>';
+          '<span>Set ' + (i + 1) + '</span><span>' + formatLoad(st.weight, loadMode(e)) + ' × ' + st.reps + (st.done ? '' : ' (skipped)') + '</span></div>';
       }).join('');
       var chips = (e.muscles && e.muscles.length) ? ('<div class="chip-row" style="margin-bottom:6px">' + e.muscles.map(function (m) { return '<span class="chip">' + escapeHtml(m) + '</span>'; }).join('') + '</div>') : '';
       return '<div class="card"><div class="list-row-title" style="margin-bottom:2px">' + escapeHtml(e.name) + '</div>' + chips + setLines + '</div>';
     }).join('');
     var html = '<div class="sheet-handle"></div>' +
       '<div class="sheet-title">' + escapeHtml(s.templateName || 'Custom Session') + '</div>' +
-      '<div class="volume-badge" style="margin-bottom:14px">' + PLATE_STACK_SVG + formatVolume(computeVolume(s)) + ' ' + unitLabel() + ' total · ' + formatDate(s.startedAt) + '</div>' +
+      '<div class="volume-badge" style="margin-bottom:14px">' + PLATE_STACK_SVG + formatVolume(computeVolume(s)) + ' kg logged · ' + formatDate(s.startedAt) + '</div>' +
       body +
       '<button class="btn btn-secondary btn-block" data-action="delete-session" data-id="' + escapeHtml(s.id) + '" style="margin-top:12px;color:var(--red)">Delete Session</button>';
     openSheet(html);
@@ -658,7 +828,7 @@
       var done = e.sets.filter(function (st) { return st.done && st.reps > 0; });
       if (!done.length) return;
       var top = done.reduce(function (best, cur) { return (cur.weight > best.weight || (cur.weight === best.weight && cur.reps > best.reps)) ? cur : best; });
-      points.push({ date: s.startedAt, weight: top.weight, sets: e.sets });
+      points.push({ date: s.startedAt, weight: top.weight, sets: e.sets, mode: loadMode(e) });
     });
     var liveEx = getExercise(id);
     var displayName = liveEx ? liveEx.name : 'Exercise';
@@ -672,14 +842,14 @@
       var sets = p.sets.map(function (set, index) {
         if (!set.done || set.reps < 1) return '';
         return '<div class="detail-set-row"><span>Set ' + (index + 1) + '</span><span>' +
-          set.weight + ' kg × ' + set.reps + '</span></div>';
+          formatLoad(set.weight, p.mode) + ' × ' + set.reps + '</span></div>';
       }).join('');
       return '<div class="list-row"><div class="list-row-main"><div class="list-row-title">' +
         formatDate(p.date) + '</div>' + sets + '</div></div>';
     }).join('');
     var html = '<div class="sheet-handle"></div>' +
       '<div class="sheet-title">' + escapeHtml(displayName) + '</div>' +
-      (points.length > 1 ? buildSparkline(points) : '') +
+      (points.length > 1 && points.every(function (p) { return historyUnit(p.mode) === 'kg'; }) ? buildSparkline(points) : '') +
       (rowsHtml ? '<div class="card" style="padding:2px 10px;margin-top:10px">' + rowsHtml + '</div>' :
         emptyStateHtml('No completed sets', 'Finish a workout to see your sets here.'));
     openSheet(html);
@@ -699,16 +869,9 @@
   }
 
   function renderExerciseLibrary() {
-    var list = state.exercises.slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
-    var body = list.length
-      ? '<div class="card" style="padding:2px 10px">' + list.map(function (e) {
-          var chips = e.muscles.length ? ('<div class="chip-row">' + e.muscles.map(function (m) { return '<span class="chip">' + escapeHtml(m) + '</span>'; }).join('') + '</div>') : '';
-          return '<button class="list-row" data-action="edit-exercise" data-id="' + escapeHtml(e.id) + '">' +
-            '<div class="list-row-main"><div class="list-row-title">' + escapeHtml(e.name) + '</div>' + chips + '</div>' +
-            '<span class="list-row-chevron">›</span></button>';
-        }).join('') + '</div>'
-      : emptyStateHtml('No exercises yet', 'Add your first exercise to get started.');
-    return body + '<button class="btn btn-secondary btn-block" data-action="add-exercise-lib" style="margin-top:12px">+ Add Exercise</button>';
+    return '<button class="btn btn-secondary btn-block" data-action="add-exercise-lib">+ Add Exercise</button>' +
+      renderExerciseFilters('library', libraryQuery, libraryMuscle) +
+      '<div id="library-exercise-list">' + renderExerciseResults(libraryQuery, libraryMuscle, 'edit-exercise') + '</div>';
   }
 
   function renderTemplatesLibrary() {
@@ -722,12 +885,13 @@
   function openExerciseForm(existingId, onSavedExtra, initialName, onBack) {
     exerciseFormEditingId = existingId || null;
     var existing = existingId ? getExercise(existingId) : null;
-    exerciseFormDraft = { name: existing ? existing.name : (initialName || ''), musclesText: existing ? existing.muscles.join(', ') : '' };
+    exerciseFormDraft = { name: existing ? existing.name : (initialName || ''), musclesText: existing ? existing.muscles.join(', ') : '', loadMode: defaultLoadMode(existing) };
     exerciseFormOnSavedExtra = onSavedExtra || null;
     var html = '<div class="sheet-handle"></div>' +
       '<div class="sheet-title">' + (existing ? 'Edit Exercise' : 'New Exercise') + '</div>' +
       '<div class="field"><label>Name</label><input type="text" id="exf-name" value="' + escapeHtml(exerciseFormDraft.name) + '" placeholder="e.g. Barbell Bench Press"></div>' +
       '<div class="field"><label>Muscles (comma separated)</label><input type="text" id="exf-muscles" value="' + escapeHtml(exerciseFormDraft.musclesText) + '" placeholder="Chest, Triceps, Front Delts"></div>' +
+      '<div class="field"><label for="exf-load">Default load</label><select id="exf-load">' + renderModeOptions(exerciseFormDraft.loadMode) + '</select></div>' +
       '<div class="sheet-actions">' +
         (existing ? '<button class="btn btn-secondary" data-action="delete-exercise" data-id="' + escapeHtml(existing.id) + '">Delete</button>' : '') +
         '<button class="btn btn-primary" data-action="exercise-form-save">Save</button>' +
@@ -741,6 +905,7 @@
       $('.sheet-actions').prepend(back);
     }
     document.getElementById('exf-name').addEventListener('input', function (e) { exerciseFormDraft.name = e.target.value; });
+    document.getElementById('exf-load').addEventListener('change', function (e) { exerciseFormDraft.loadMode = e.target.value; });
     document.getElementById('exf-muscles').addEventListener('input', function (e) { exerciseFormDraft.musclesText = e.target.value; });
   }
   function saveExerciseFormDraft() {
@@ -755,6 +920,7 @@
       exObj = { id: uid('ex'), name: name, muscles: muscles };
       state.exercises.push(exObj);
     }
+    exObj.loadMode = exerciseFormDraft.loadMode;
     persistExercises();
     closeSheet();
     renderExercises();
@@ -844,31 +1010,53 @@
 
   // ---------- exercise picker (shared by session + template editor) ----------
 
-  function renderExercisePickerList(query) {
-    var q = query.trim().toLowerCase();
-    var list = state.exercises.filter(function (e) { return !q || [e.name].concat(e.muscles).join(' ').toLowerCase().includes(q); }).sort(function (a, b) { return a.name.localeCompare(b.name); });
-    if (!list.length) return '<div class="empty-state"><p>No exercises match.</p></div>';
-    return '<div class="card" style="padding:2px 10px;max-height:44vh;overflow-y:auto">' + list.map(function (e) {
-      var chips = e.muscles.length ? ('<div class="chip-row">' + e.muscles.map(function (m) { return '<span class="chip">' + escapeHtml(m) + '</span>'; }).join('') + '</div>') : '';
-      return '<button class="list-row" data-action="pick-exercise" data-id="' + escapeHtml(e.id) + '">' +
-        '<div class="list-row-main"><div class="list-row-title">' + escapeHtml(e.name) + '</div>' + chips + '</div></button>';
+  function renderExerciseFilters(context, query, muscle) {
+    return '<div class="field exercise-search"><input type="search" data-exercise-search="' + context +
+      '" aria-label="Search exercises" placeholder="Search by exercise or muscle" value="' + escapeHtml(query) + '"></div>' +
+      '<div class="muscle-filters" aria-label="Muscle groups">' + [''].concat(Object.keys(MUSCLE_GROUPS)).map(function (group) {
+        return '<button data-action="filter-muscle" data-context="' + context + '" data-muscle="' + group +
+          '" aria-pressed="' + (group === muscle) + '">' + (group || 'All') + '</button>';
+      }).join('') + '</div>';
+  }
+
+  function renderExerciseResults(query, muscle, action) {
+    var words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    var terms = MUSCLE_GROUPS[muscle] || [];
+    var list = state.exercises.filter(function (e) {
+      var tags = [e.group || ''].concat(e.muscles).join(' ').toLowerCase();
+      var searchable = [e.name, tags, e.searchTerms, e.equipment].join(' ').toLowerCase();
+      return (!muscle || terms.some(function (term) { return tags.includes(term); })) &&
+        words.every(function (word) { return searchable.includes(word); });
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    if (!list.length) return emptyStateHtml('No exercises match', 'Try a different search or muscle group.');
+    return '<div class="card exercise-results' + (action === 'pick-exercise' ? ' picker-results' : '') + '">' + list.map(function (e) {
+      var tags = Array.from(new Set([e.group].concat(e.muscles).filter(Boolean)));
+      var chips = tags.map(function (tag) { return '<span class="chip">' + escapeHtml(tag) + '</span>'; }).join('');
+      return '<button class="list-row" data-action="' + action + '" data-id="' + escapeHtml(e.id) + '">' +
+        '<div class="list-row-main"><div class="list-row-title">' + escapeHtml(e.name) + '</div>' +
+        (chips ? '<div class="chip-row">' + chips + '</div>' : '') + '</div>' +
+        '<span class="list-row-chevron" aria-hidden="true">›</span></button>';
     }).join('') + '</div>';
   }
-  function openExercisePickerSheet(onPick, onBack, query) {
+
+  function updateExerciseResults(context) {
+    if (context === 'picker') {
+      $('#ex-picker-list').innerHTML = renderExerciseResults(pickerQuery, pickerMuscle, 'pick-exercise');
+    } else {
+      $('#library-exercise-list').innerHTML = renderExerciseResults(libraryQuery, libraryMuscle, 'edit-exercise');
+    }
+  }
+
+  function openExercisePickerSheet(onPick, onBack, query, muscle) {
     pickerOnPick = onPick;
     pickerOnBack = onBack;
     pickerQuery = query || '';
-    var html = '<div class="sheet-handle"></div>' +
-      '<div class="sheet-title">Add Exercise</div>' +
-      '<div class="field"><input type="search" id="ex-picker-search" aria-label="Search exercises" placeholder="Search by exercise or muscle" value="' + escapeHtml(pickerQuery) + '"></div>' +
-      '<div id="ex-picker-list">' + renderExercisePickerList(pickerQuery) + '</div>' +
+    pickerMuscle = muscle || '';
+    openSheet('<div class="sheet-handle"></div><div class="sheet-title">Add Exercise</div>' +
+      renderExerciseFilters('picker', pickerQuery, pickerMuscle) +
+      '<div id="ex-picker-list">' + renderExerciseResults(pickerQuery, pickerMuscle, 'pick-exercise') + '</div>' +
       '<div class="sheet-actions"><button class="btn btn-secondary" data-action="picker-back">Back</button>' +
-      '<button class="btn btn-primary" data-action="picker-create-new">+ New Exercise</button></div>';
-    openSheet(html);
-    document.getElementById('ex-picker-search').addEventListener('input', function (e) {
-      pickerQuery = e.target.value;
-      document.getElementById('ex-picker-list').innerHTML = renderExercisePickerList(pickerQuery);
-    });
+      '<button class="btn btn-primary" data-action="picker-create-new">+ New Exercise</button></div>');
   }
 
   // ---------- modals / toast ----------
@@ -919,7 +1107,7 @@
     openSheet(html);
   }
   function exportData() {
-    var data = { exportedAt: Date.now(), version: 2, unit: state.settings.unit, exercises: state.exercises, templates: state.templates, sessions: state.sessions };
+    var data = { exportedAt: Date.now(), version: 3, catalogVersion: state.settings.catalogVersion, unit: state.settings.unit, exercises: state.exercises, templates: state.templates, sessions: state.sessions };
     var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
@@ -968,13 +1156,14 @@
           if (data.unit === 'lb' || data.unit === 'lbs') {
             data.sessions.forEach(function (session) {
               session.entries.forEach(function (entry) {
-                entry.sets.forEach(function (set) { set.weight = shiftWeightToKg(set.weight); });
+                entry.sets.forEach(function (set) { if (historyUnit(loadMode(entry)) === 'kg') set.weight = shiftWeightToKg(set.weight); });
               });
             });
           }
           clearRest(false);
           state.exercises = data.exercises; state.templates = data.templates; state.sessions = data.sessions; state.activeSessionId = null;
           persistExercises(); persistTemplates(); persistSessions(); persistUiState();
+          if (!data.catalogVersion) installCatalog();
           closeSheet();
           showView(state.ui.currentView);
           toast('Backup imported');
@@ -1001,6 +1190,7 @@
 
   function handleAction(action, el) {
     switch (action) {
+      case 'browse-routines': $('#ready-routines').scrollIntoView({ block: 'start' }); break;
       case 'start-template': startSessionFromTemplate(el.dataset.id); break;
       case 'start-empty': startEmptySession(); break;
       case 'finish-session': confirmFinishSession(); break;
@@ -1012,6 +1202,19 @@
       case 'dec': stepValue(+el.dataset.exIdx, +el.dataset.setIdx, el.dataset.field, -1); break;
       case 'inc': stepValue(+el.dataset.exIdx, +el.dataset.setIdx, el.dataset.field, 1); break;
       case 'toggle-done': toggleDone(+el.dataset.exIdx, +el.dataset.setIdx); break;
+      case 'pick-plate': openPlatePicker(+el.dataset.exIdx, +el.dataset.setIdx); break;
+      case 'adjust-plate': {
+        var entry = getActiveSession().entries[el.dataset.exIdx];
+        var set = entry.sets[el.dataset.setIdx];
+        var next = set.weight + Number(el.dataset.delta);
+        if (next < 0) { toast('The load is already below that plate size'); break; }
+        set.weight = next;
+        persistSessions();
+        refreshExerciseCard(+el.dataset.exIdx);
+        var total = $('.plate-total strong');
+        if (total) total.textContent = next + ' kg';
+        break;
+      }
       case 'skip-rest': clearRest(false); break;
       case 'history-tab': state.ui.historyTab = el.dataset.tab; renderHistory(); break;
       case 'open-session': openSessionDetail(el.dataset.id); break;
@@ -1032,11 +1235,21 @@
       case 'tpl-remove-exercise': draftTemplate.exercises.splice(+el.dataset.idx, 1); renderTemplateEditorSheet(); break;
       case 'tpl-save': saveDraftTemplate(); break;
       case 'tpl-delete': confirmDeleteTemplate(draftTemplate.id); break;
+      case 'filter-muscle': {
+        var context = el.dataset.context;
+        if (context === 'picker') pickerMuscle = el.dataset.muscle;
+        else libraryMuscle = el.dataset.muscle;
+        el.parentElement.querySelectorAll('button').forEach(function (button) {
+          button.setAttribute('aria-pressed', button === el);
+        });
+        updateExerciseResults(context);
+        break;
+      }
       case 'pick-exercise': { var picked = getExercise(el.dataset.id); closeSheet(); if (pickerOnPick) pickerOnPick(picked); break; }
       case 'picker-back': pickerOnBack(); break;
       case 'picker-create-new': {
-        var onPick = pickerOnPick, onBack = pickerOnBack, query = pickerQuery;
-        openExerciseForm(null, onPick, query.trim(), function () { openExercisePickerSheet(onPick, onBack, query); });
+        var onPick = pickerOnPick, onBack = pickerOnBack, query = pickerQuery, muscle = pickerMuscle;
+        openExerciseForm(null, onPick, query.trim(), function () { openExercisePickerSheet(onPick, onBack, query, muscle); });
         break;
       }
       case 'exercise-form-save': saveExerciseFormDraft(); break;
@@ -1063,12 +1276,19 @@
     });
     document.addEventListener('input', function (e) {
       var t = e.target;
-      if (t.matches && t.matches('[data-role="num-input"]')) {
+      if (t.matches('[data-exercise-search]')) {
+        var context = t.dataset.exerciseSearch;
+        if (context === 'picker') pickerQuery = t.value;
+        else libraryQuery = t.value;
+        updateExerciseResults(context);
+      } else if (t.matches('[data-role="num-input"]')) {
         var exIdx = +t.dataset.exIdx, setIdx = +t.dataset.setIdx, field = t.dataset.field;
         var session = getActiveSession();
         if (!session) return;
         var val = Number.isFinite(t.valueAsNumber) ? clamp0(t.valueAsNumber) : 0;
-        if (field === 'reps') val = Math.floor(val);
+        var mode = loadMode(session.entries[exIdx]);
+        if (field === 'reps' || mode === 'stack') val = Math.floor(val);
+        if (field === 'weight' && mode === 'plates') val = Math.round(val / PLATES[0]) * PLATES[0];
         session.entries[exIdx].sets[setIdx][field] = val;
         persistSessions();
       } else if (t.matches && t.matches('[data-tpl-field]')) {
@@ -1081,6 +1301,11 @@
     document.addEventListener('change', function (e) {
       var input = e.target;
       if (input.id === 'import-file-input') handleImportFile(input.files[0]);
+      if (input.matches('[data-load-mode]')) changeLoadMode(+input.dataset.loadMode, input.value);
+      if (input.matches('[data-db-weight]')) {
+        getActiveSession().entries[input.dataset.exIdx].sets[input.dataset.setIdx].weight = Number(input.value);
+        persistSessions();
+      }
       if (input.matches('[data-role="num-input"]')) {
         var session = getActiveSession();
         if (!session) return;
