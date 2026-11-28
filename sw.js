@@ -1,4 +1,4 @@
-const CACHE_NAME = 'iron-log-v2';
+const CACHE_NAME = 'iron-log-v3:' + self.registration.scope;
 const SCOPE_URL = new URL(self.registration.scope);
 const APP_SHELL = [
   '',
@@ -18,7 +18,7 @@ const APP_SHELL = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(function (cache) { return cache.addAll(APP_SHELL); })
+      .then(function (cache) { return cache.addAll(APP_SHELL.map(function (url) { return new Request(url, { cache: 'reload' }); })); })
       .then(function () { return self.skipWaiting(); })
   );
 });
@@ -26,27 +26,25 @@ self.addEventListener('install', function (event) {
 self.addEventListener('activate', function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== CACHE_NAME; }).map(function (k) { return caches.delete(k); }));
+      return Promise.all(keys.filter(function (k) { return k === 'iron-log-v2' || (k.startsWith('iron-log-') && k.endsWith(':' + SCOPE_URL.href) && k !== CACHE_NAME); }).map(function (k) { return caches.delete(k); }));
     }).then(function () { return self.clients.claim(); })
   );
 });
 
 self.addEventListener('fetch', function (event) {
-  if (event.request.method !== 'GET') return;
+  if (event.request.method !== 'GET' || !event.request.url.startsWith(SCOPE_URL.href)) return;
+
+  // Serve the same installed release for navigation and its static assets.
+  var url = event.request.mode === 'navigate'
+    ? new URL('index.html', SCOPE_URL).href
+    : event.request.url;
+  if (!APP_SHELL.includes(url)) return;
 
   event.respondWith(
-    caches.match(event.request).then(function (cached) {
-      if (cached) return cached;
-      return fetch(event.request).then(function (response) {
-        if (response.ok && response.type === 'basic') {
-          var copy = response.clone();
-          caches.open(CACHE_NAME).then(function (cache) { cache.put(event.request, copy); });
-        }
-        return response;
-      }).catch(function () {
-        if (event.request.mode === 'navigate') return caches.match(new URL('index.html', SCOPE_URL).toString());
-        throw new Error('offline and not cached');
-      });
+    caches.open(CACHE_NAME).then(function (cache) {
+      return cache.match(url);
+    }).then(function (cached) {
+      return cached || fetch(event.request);
     })
   );
 });
