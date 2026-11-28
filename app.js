@@ -316,7 +316,9 @@
       '<button class="btn btn-secondary" data-action="add-template">+ New Routine</button></div></div>' +
       (saved.length ? '<div class="routine-heading"><h2 class="section-title">Your routines</h2>' +
         (builtIn.length ? '<button data-action="browse-routines">Browse routines ↓</button>' : '') + '</div>' + renderCards(saved) : '') +
-      (builtIn.length ? '<h2 class="section-title" id="ready-routines">Ready-to-train routines</h2>' + renderCards(builtIn) : '');
+      (builtIn.length ? '<details class="routine-disclosure" id="ready-routines"><summary>' +
+        '<span>Ready-to-train routines</span><span class="routine-count">' + builtIn.length +
+        '</span><span class="chevron" aria-hidden="true"></span></summary>' + renderCards(builtIn) + '</details>' : '');
   }
 
   function targetLine(entry) {
@@ -361,8 +363,10 @@
       }).join('') + '</select>';
   }
 
+  var LOAD_NAMES = { kg: 'Kilograms', dumbbell: 'Dumbbells', plates: 'Plates per side', stack: 'Stack numbers' };
+
   function renderModeOptions(mode) {
-    var labels = { kg: 'Kilograms', dumbbell: 'Dumbbells', plates: 'Plates per side', stack: 'Stack numbers' };
+    var labels = LOAD_NAMES;
     return Object.keys(labels).map(function (key) {
       return '<option value="' + key + '"' + (key === mode ? ' selected' : '') + '>' + labels[key] + '</option>';
     }).join('');
@@ -383,8 +387,9 @@
         '</div>' +
         '<button class="icon-btn" data-action="remove-exercise" data-ex-idx="' + exIdx + '" aria-label="Remove exercise" style="font-size:20px">×</button>' +
       '</div>' +
-      '<div class="load-controls"><label>Load <select aria-label="Load mode for ' + escapeHtml(entry.name) +
-        '" data-load-mode="' + exIdx + '">' + renderModeOptions(mode) + '</select></label>' +
+      '<div class="load-controls"><button class="load-trigger" data-action="choose-load" data-ex-idx="' + exIdx +
+        '" aria-haspopup="dialog" aria-label="Load for ' + escapeHtml(entry.name) + ', ' + LOAD_NAMES[mode] + '">' +
+        '<span class="load-caption">Load</span><span>' + LOAD_NAMES[mode] + '</span><span class="chevron" aria-hidden="true"></span></button>' +
         (mode === 'plates' ? '<small>Added plates per side, excluding bar or sled</small>' : '') + '</div>' +
       '<div class="set-table"><div class="set-table-head" aria-hidden="true"><span>Set</span><span>' + LOAD_LABELS[mode] + '</span><span>Reps</span><span>Done</span></div>' + rows + '</div>' +
       '<div class="exercise-card-actions"><button data-action="add-set" data-ex-idx="' + exIdx + '">+ Add Set</button></div>' +
@@ -580,6 +585,23 @@
     persistSessions();
     refreshExerciseCard(exIdx);
   }
+  function openLoadPicker(exIdx) {
+    var mode = loadMode(getActiveSession().entries[exIdx]);
+    var descriptions = {
+      kg: 'Enter the weight in kilograms',
+      dumbbell: 'Choose a weight per dumbbell',
+      plates: 'Record added plate weight per side',
+      stack: 'Use the number printed on the machine'
+    };
+    openSheet('<div class="sheet-handle"></div><div class="sheet-title">Load type</div>' +
+      '<div class="load-options">' + Object.keys(LOAD_NAMES).map(function (key) {
+        return '<button class="list-row load-option" data-action="set-load" data-ex-idx="' + exIdx + '" data-mode="' + key +
+          '" aria-pressed="' + (key === mode) + '"><span class="list-row-main"><span class="list-row-title">' +
+          LOAD_NAMES[key] + '</span><span class="list-row-sub">' + descriptions[key] + '</span></span>' +
+          (key === mode ? CHECK_SVG : '') + '</button>';
+      }).join('') + '</div><button class="btn btn-secondary btn-block" data-action="close-sheet">Cancel</button>');
+  }
+
   function changeLoadMode(exIdx, mode) {
     var entry = getActiveSession().entries[exIdx];
     if (entry.sets.some(function (set) { return set.done; })) {
@@ -1190,7 +1212,21 @@
 
   function handleAction(action, el) {
     switch (action) {
-      case 'browse-routines': $('#ready-routines').scrollIntoView({ block: 'start' }); break;
+      case 'browse-routines': {
+        var routines = $('#ready-routines');
+        routines.open = true;
+        routines.scrollIntoView({ block: 'start' });
+        routines.querySelector('summary').focus({ preventScroll: true });
+        break;
+      }
+      case 'choose-load': openLoadPicker(+el.dataset.exIdx); break;
+      case 'set-load': {
+        var exIdx = +el.dataset.exIdx;
+        if (loadMode(getActiveSession().entries[exIdx]) !== el.dataset.mode) changeLoadMode(exIdx, el.dataset.mode);
+        closeSheet();
+        $('[data-action="choose-load"][data-ex-idx="' + exIdx + '"]').focus({ preventScroll: true });
+        break;
+      }
       case 'start-template': startSessionFromTemplate(el.dataset.id); break;
       case 'start-empty': startEmptySession(); break;
       case 'finish-session': confirmFinishSession(); break;
@@ -1301,7 +1337,6 @@
     document.addEventListener('change', function (e) {
       var input = e.target;
       if (input.id === 'import-file-input') handleImportFile(input.files[0]);
-      if (input.matches('[data-load-mode]')) changeLoadMode(+input.dataset.loadMode, input.value);
       if (input.matches('[data-db-weight]')) {
         getActiveSession().entries[input.dataset.exIdx].sets[input.dataset.setIdx].weight = Number(input.value);
         persistSessions();
