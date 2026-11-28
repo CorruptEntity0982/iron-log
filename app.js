@@ -332,35 +332,22 @@
     var best = history.best[si];
     var reference = '<span class="reference-last">Last <strong>' + (last ? formatLoad(last.weight, mode) + ' × ' + last.reps : '—') + '</strong></span>';
     if (best) reference += '<span class="reference-best">Best <strong>' + formatLoad(best.weight, mode) + ' × ' + best.reps + '</strong></span>';
-    var decimal = mode === 'stack' ? 'numeric' : 'decimal';
-    var weightInput = mode === 'dumbbell' ? renderDumbbellInput(exIdx, si, set.weight) :
-      '<input type="number" inputmode="' + decimal + '" aria-label="' + LOAD_LABELS[mode] + ', set ' + (si + 1) +
-      '" data-role="num-input" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si +
-      '" value="' + (set.weight || '') + '" placeholder="0">';
     return '<div class="set-row' + (set.done ? ' done' : '') + '" id="set-row-' + exIdx + '-' + si + '">' +
       '<button class="set-idx" aria-label="Remove set ' + (si + 1) + '" data-action="remove-set" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">' + (si + 1) + '</button>' +
       '<div class="stepper">' +
         '<button aria-label="Decrease load" data-action="dec" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">−</button>' +
-        weightInput +
+        '<output class="stepper-value" data-field="weight" aria-label="' + LOAD_LABELS[mode] + ', set ' + (si + 1) + '">' + (set.weight || 0) + '</output>' +
         '<button aria-label="Increase load" data-action="inc" data-field="weight" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">+</button>' +
       '</div>' +
       '<div class="stepper">' +
         '<button aria-label="Decrease reps" data-action="dec" data-field="reps" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">−</button>' +
-        '<input type="number" inputmode="numeric" aria-label="Reps, set ' + (si + 1) + '" data-role="num-input" data-field="reps" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '" value="' + (set.reps || '') + '" placeholder="0">' +
+        '<output class="stepper-value" data-field="reps" aria-label="Reps, set ' + (si + 1) + '">' + (set.reps || 0) + '</output>' +
         '<button aria-label="Increase reps" data-action="inc" data-field="reps" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">+</button>' +
       '</div>' +
       '<button class="set-check" aria-label="Complete set ' + (si + 1) + '" aria-pressed="' + set.done + '" data-action="toggle-done" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">' + CHECK_SVG + '</button>' +
       '<div class="set-reference">' + reference +
         (mode === 'plates' ? '<button class="plate-picker" data-action="pick-plate" data-ex-idx="' + exIdx + '" data-set-idx="' + si + '">Plates</button>' : '') + '</div>' +
     '</div>';
-  }
-
-  function renderDumbbellInput(exIdx, si, weight) {
-    var options = DUMBBELLS.includes(weight) ? DUMBBELLS : [weight].concat(DUMBBELLS);
-    return '<select aria-label="Dumbbell kg each, set ' + (si + 1) + '" data-db-weight data-ex-idx="' + exIdx +
-      '" data-set-idx="' + si + '">' + options.map(function (value) {
-        return '<option value="' + value + '"' + (value === weight ? ' selected' : '') + '>' + value + '</option>';
-      }).join('') + '</select>';
   }
 
   var LOAD_NAMES = { kg: 'Kilograms', dumbbell: 'Dumbbells', plates: 'Plates per side', stack: 'Stack numbers' };
@@ -588,7 +575,7 @@
   function openLoadPicker(exIdx) {
     var mode = loadMode(getActiveSession().entries[exIdx]);
     var descriptions = {
-      kg: 'Enter the weight in kilograms',
+      kg: 'Adjust the weight in kilograms',
       dumbbell: 'Choose a weight per dumbbell',
       plates: 'Record added plate weight per side',
       stack: 'Use the number printed on the machine'
@@ -649,15 +636,14 @@
     }
     set[field] = value;
     persistSessions();
-    var selector = mode === 'dumbbell' && field === 'weight' ? 'select[data-db-weight]' : 'input[data-field="' + field + '"]';
-    var input = document.querySelector('#set-row-' + exIdx + '-' + setIdx + ' ' + selector);
-    if (input) input.value = input.matches('select') ? value : (value || '');
+    var display = document.querySelector('#set-row-' + exIdx + '-' + setIdx + ' .stepper-value[data-field="' + field + '"]');
+    if (display) display.textContent = value;
   }
   function toggleDone(exIdx, setIdx) {
     var session = getActiveSession();
     var entry = session.entries[exIdx];
     var set = entry.sets[setIdx];
-    if (!set.done && set.reps < 1) { toast('Enter reps before completing the set'); return; }
+    if (!set.done && set.reps < 1) { toast('Add reps before completing the set'); return; }
     set.done = !set.done;
     persistSessions();
     var row = document.getElementById('set-row-' + exIdx + '-' + setIdx);
@@ -1317,16 +1303,6 @@
         if (context === 'picker') pickerQuery = t.value;
         else libraryQuery = t.value;
         updateExerciseResults(context);
-      } else if (t.matches('[data-role="num-input"]')) {
-        var exIdx = +t.dataset.exIdx, setIdx = +t.dataset.setIdx, field = t.dataset.field;
-        var session = getActiveSession();
-        if (!session) return;
-        var val = Number.isFinite(t.valueAsNumber) ? clamp0(t.valueAsNumber) : 0;
-        var mode = loadMode(session.entries[exIdx]);
-        if (field === 'reps' || mode === 'stack') val = Math.floor(val);
-        if (field === 'weight' && mode === 'plates') val = Math.round(val / PLATES[0]) * PLATES[0];
-        session.entries[exIdx].sets[setIdx][field] = val;
-        persistSessions();
       } else if (t.matches && t.matches('[data-tpl-field]')) {
         var idx = +t.dataset.idx, field2 = t.dataset.tplField;
         var val2 = parseInt(t.value, 10);
@@ -1337,16 +1313,6 @@
     document.addEventListener('change', function (e) {
       var input = e.target;
       if (input.id === 'import-file-input') handleImportFile(input.files[0]);
-      if (input.matches('[data-db-weight]')) {
-        getActiveSession().entries[input.dataset.exIdx].sets[input.dataset.setIdx].weight = Number(input.value);
-        persistSessions();
-      }
-      if (input.matches('[data-role="num-input"]')) {
-        var session = getActiveSession();
-        if (!session) return;
-        var set = session.entries[input.dataset.exIdx].sets[input.dataset.setIdx];
-        input.value = set[input.dataset.field] || '';
-      }
     });
 
     showView(state.ui.currentView || 'log');

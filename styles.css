@@ -374,38 +374,42 @@ h1, h2, h3 { margin: 0; font-family: var(--display); font-weight: 400; letter-sp
 .set-row.done .set-idx { color: var(--brass); }
 
 .stepper {
-  display: flex;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   background: var(--bg-sunken);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
 }
 .stepper button {
-  width: clamp(18px, 5.5vw, 36px);
-  height: 42px;
+  min-height: 44px;
   padding: 0;
-  font-size: 16px;
+  border-radius: calc(var(--radius-sm) - 1px);
+  font-size: 20px;
   color: var(--text-dim);
-  flex-shrink: 0;
+  touch-action: manipulation;
 }
-.stepper button:active { color: var(--red); }
-.stepper input {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  background: none;
-  border: none;
+.stepper button:active { background: var(--red-dark); color: var(--red); }
+.stepper-value {
   text-align: center;
-  padding: 0;
-  min-height: 42px;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
   font-size: 16px;
   font-weight: 600;
-  color: var(--text);
-  -moz-appearance: textfield;
 }
-.stepper input::-webkit-outer-spin-button,
-.stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+@media (max-width: 419px) {
+  .set-table { padding-inline: 6px; }
+  .set-row, .set-table-head {
+    grid-template-columns: 24px repeat(2, minmax(0, 1fr)) 44px;
+    gap: 3px;
+  }
+  .stepper { grid-template-columns: repeat(2, minmax(44px, 1fr)); }
+  .stepper-value {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    padding-top: 5px;
+  }
+}
 .set-check {
   width: 44px;
   height: 44px;
@@ -653,18 +657,6 @@ h1, h2, h3 { margin: 0; font-family: var(--display); font-weight: 400; letter-sp
   font-size: 16px;
 }
 .field select { width: 100%; }
-.stepper select {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  min-height: 42px;
-  appearance: none;
-  border: 0;
-  background: none;
-  text-align: center;
-  font-size: 16px;
-  font-weight: 600;
-}
 .plate-picker { color: var(--brass); font-weight: 700; min-height: 28px; padding: 0; }
 .plate-total { color: var(--text-dim); }
 .plate-total strong { color: var(--text); }

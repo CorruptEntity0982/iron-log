@@ -1,4 +1,4 @@
-const CACHE_NAME = 'iron-log-v5:' + self.registration.scope;
+const CACHE_NAME = 'iron-log-v6:' + self.registration.scope;
 const SCOPE_URL = new URL(self.registration.scope);
 const APP_SHELL = [
   '',
